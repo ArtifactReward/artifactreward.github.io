@@ -1,0 +1,942 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ArtifactReward: Learning Human Preferences for Web Artifact Generation</title>
+<meta name="description" content="ArtifactReward is a generative reward model trained on pairwise human judgments of web artifacts. It reads each candidate's source code, rendered screenshots and browser report, predicts which one people prefer, and serves as a fast reward for website-generation RL.">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f5f2">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d1412">
+<link rel="icon" type="image/png" sizes="32x32" href="static/mascot_32.png">
+<link rel="apple-touch-icon" sizes="192x192" href="static/mascot_192.png">
+<!-- TODO(url): once the page has a public URL, make og:image / twitter:image absolute and add og:url + canonical. -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="ArtifactReward: Learning Human Preferences for Web Artifact Generation">
+<meta property="og:description" content="A generative reward model trained on pairwise human judgments of web artifacts, and a fast reward for website-generation RL.">
+<meta property="og:image" content="static/og_image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="static/og_image.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400..700&amp;family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&amp;family=Public+Sans:ital,wght@0,400..800;1,400..700&amp;display=swap">
+<script>
+  /* Apply a stored theme choice before first paint; with none, follow the system. */
+  (function () {
+    try {
+      var t = localStorage.getItem('ar-theme');
+      if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+    } catch (e) { /* storage unavailable */ }
+  })();
+</script>
+<style>
+/* Layout: one 1120px column of full-bleed bands; first screen = claim, four numbers, Fig. 1.
+   Identity: ArtifactReward = paper teal, GPT-6.1-Sol / agentic judge = paper purple, others muted. */
+:root {
+  --bg: #f3f5f2;  --bg-alt: #e9eeea;  --surface: #fbfcfb;  --surface-2: #edf1ee;
+  --ink: #0f1f1b; --ink-2: #3c4c47;   --ink-3: #55655f;
+  --rule: #d2dad5; --rule-2: #aab6b0;
+  --teal: #159482; --teal-2: #6fbcae; --teal-ink: #0b6b5d; --teal-wash: #d6ece6;
+  --purple: #8974c4; --purple-ink: #5b479f;
+  --gray-mark: #a3aea9;
+  --miss: #a8402f; --miss-wash: #f6e3df;
+  --chip-1: #0f7a6b; --chip-h: #6b57b2; --chip-0: #ad4a3a; --chip-fg: #ffffff;
+  --focus: #0b6b5d;
+  --head-bg: rgba(243, 245, 242, .9);
+  --shadow: rgba(15, 31, 27, .08);
+  --scrim: rgba(9, 18, 16, .84);
+  /* figures are white rasters: their card and its controls stay light in both themes */
+  --fig-card: #ffffff; --fig-rule: #d5ddd8; --fig-ink: #0f1f1b; --fig-ink-2: #3c4c47; --fig-btn: rgba(255, 255, 255, .94);
+  --font-display: "Bricolage Grotesque", "Arial Narrow", system-ui, sans-serif;
+  --font-text: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --wrap: 1120px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1412;  --bg-alt: #111a17;  --surface: #17211e;  --surface-2: #1d2925;
+    --ink: #e5ece8; --ink-2: #b3c0ba;   --ink-3: #8e9e97;
+    --rule: #24312d; --rule-2: #3b4a45;
+    --teal: #1fa28e; --teal-2: #23786b; --teal-ink: #62d1bc; --teal-wash: #11312b;
+    --purple: #9881d9; --purple-ink: #bba9f2;
+    --gray-mark: #5a6863;
+    --miss: #ec8f80; --miss-wash: #3a1f1a;
+    --chip-1: #1fa28e; --chip-h: #9881d9; --chip-0: #e08a7c; --chip-fg: #07110e;
+    --focus: #62d1bc;
+    --head-bg: rgba(13, 20, 18, .88);
+    --shadow: rgba(0, 0, 0, .35);
+    --scrim: rgba(3, 8, 7, .88);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1412;  --bg-alt: #111a17;  --surface: #17211e;  --surface-2: #1d2925;
+  --ink: #e5ece8; --ink-2: #b3c0ba;   --ink-3: #8e9e97;
+  --rule: #24312d; --rule-2: #3b4a45;
+  --teal: #1fa28e; --teal-2: #23786b; --teal-ink: #62d1bc; --teal-wash: #11312b;
+  --purple: #9881d9; --purple-ink: #bba9f2;
+  --gray-mark: #5a6863;
+  --miss: #ec8f80; --miss-wash: #3a1f1a;
+  --chip-1: #1fa28e; --chip-h: #9881d9; --chip-0: #e08a7c; --chip-fg: #07110e;
+  --focus: #62d1bc;
+  --head-bg: rgba(13, 20, 18, .88);
+  --shadow: rgba(0, 0, 0, .35);
+  --scrim: rgba(3, 8, 7, .88);
+  color-scheme: dark;
+}
+body { background: var(--bg); color: var(--ink); }
+
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body { margin: 0; font-family: var(--font-text); font-size: 1.0625rem; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+img { max-width: 100%; height: auto; display: block; }
+button { font: inherit; color: inherit; }
+a { color: var(--teal-ink); text-decoration-thickness: 1px; text-underline-offset: .18em; }
+p { margin: 0; }
+h1, h2, h3 { margin: 0; font-family: var(--font-display); color: var(--ink); text-wrap: balance; }
+h2 { font-size: clamp(1.9rem, 1.15rem + 2.3vw, 3rem); font-weight: 800; line-height: 1; letter-spacing: -.035em; font-variation-settings: "opsz" 96, "wdth" 88; }
+h3 { font-size: 1.2rem; font-weight: 750; line-height: 1.2; letter-spacing: -.012em; font-variation-settings: "opsz" 32; }
+:focus-visible { outline: 2.5px solid var(--focus); outline-offset: 3px; border-radius: 4px; }
+[id] { scroll-margin-top: 74px; }
+main:focus { outline: none; }
+.sr-only { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.skip { position: absolute; left: max(12px, env(safe-area-inset-left, 0px)); top: -100px; z-index: 100; padding: 10px 14px; border-radius: 8px; background: var(--ink); color: var(--bg); font-weight: 700; text-decoration: none; }
+.skip:focus { top: calc(env(safe-area-inset-top, 0px) + 8px); }
+.wrap { width: 100%; max-width: calc(var(--wrap) + 64px); margin-inline: auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+@media (min-width: 768px) { .wrap { padding-left: max(32px, env(safe-area-inset-left, 0px)); padding-right: max(32px, env(safe-area-inset-right, 0px)); } }
+.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.eyebrow { font-family: var(--font-mono); font-size: .76rem; font-weight: 600; line-height: 1.3; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); }
+.band { padding-block: clamp(52px, 6.5vw, 92px); }
+.band-alt { background: var(--bg-alt); }
+.sec-head { display: grid; gap: 12px; margin-bottom: clamp(24px, 3vw, 38px); }
+.sec-head p { max-width: 64ch; color: var(--ink-2); }
+
+/* ---------- header ---------- */
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); background: var(--bg); z-index: 60; }
+.site-head { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 50; background: var(--head-bg); -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--rule); }
+.head-inner { display: flex; align-items: center; gap: 12px; height: 58px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; flex: none; color: var(--ink); text-decoration: none; font-family: var(--font-display); font-weight: 750; font-size: 1.12rem; letter-spacing: -.015em; }
+.brand img { width: 32px; height: 32px; }
+.site-nav { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.site-nav::-webkit-scrollbar { display: none; }
+.site-nav ul { display: flex; gap: 2px; width: max-content; margin: 0 0 0 auto; padding: 4px 2px; list-style: none; }
+.site-nav a { display: block; padding: 8px 10px; border-radius: 7px; font-size: .9rem; font-weight: 650; line-height: 1; white-space: nowrap; color: var(--ink-2); text-decoration: none; }
+.site-nav a:hover { background: var(--surface-2); color: var(--ink); }
+.site-nav a[aria-current="true"] { color: var(--ink); background: var(--surface-2); box-shadow: inset 0 -2px 0 var(--teal); }
+.theme-toggle { flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--rule-2); background: var(--surface); color: var(--ink); cursor: pointer; }
+.theme-toggle .icon { width: 19px; height: 19px; }
+.theme-toggle .i-moon { display: none; }
+.theme-toggle[aria-pressed="true"] .i-sun { display: none; }
+.theme-toggle[aria-pressed="true"] .i-moon { display: block; }
+@media (max-width: 560px) { .site-nav { visibility: hidden; } }
+
+/* ---------- hero ---------- */
+.hero { padding-block: clamp(26px, 4vw, 52px) clamp(28px, 3.5vw, 44px); }
+.np { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; column-gap: clamp(18px, 2.6vw, 38px); row-gap: 10px; }
+.np-name { display: block; font-size: clamp(2.8rem, .7rem + 6vw, 6.2rem); font-weight: 800; line-height: .84; letter-spacing: -.045em; margin-left: -.04em; font-variation-settings: "opsz" 96, "wdth" 84; }
+.np-sub { display: block; max-width: 20ch; padding-bottom: .2em; font-size: clamp(1.12rem, .86rem + .9vw, 1.7rem); font-weight: 520; line-height: 1.1; letter-spacing: -.012em; color: var(--ink-2); font-variation-settings: "opsz" 36, "wdth" 92; }
+@media (max-width: 760px) { .np { grid-template-columns: minmax(0, 1fr); } .np-sub { max-width: 28ch; } }
+.lede { max-width: 60ch; margin-top: clamp(18px, 2.4vw, 28px); font-size: clamp(1.06rem, .98rem + .3vw, 1.22rem); line-height: 1.55; color: var(--ink-2); }
+.lede strong { color: var(--ink); font-weight: 700; }
+.byline { display: grid; gap: 14px; margin-top: clamp(18px, 2.2vw, 26px); padding-top: 16px; border-top: 1px solid var(--rule); }
+.byline-who { display: grid; gap: 5px; min-width: 0; }
+.authors { font-weight: 650; font-size: 1rem; line-height: 1.55; color: var(--ink); text-wrap: balance; }
+.authors span { white-space: nowrap; }
+.affils { font-size: .92rem; line-height: 1.4; font-weight: 500; color: var(--ink-2); }
+.byline-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.status { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--rule-2); font-family: var(--font-mono); font-size: .72rem; font-weight: 600; line-height: 1; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+.links { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 0 auto; padding: 0; list-style: none; }
+@media (max-width: 760px) { .links { margin-left: 0; width: 100%; } }
+.btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 14px; border-radius: 9px; border: 1px solid var(--rule-2); background: var(--surface); color: var(--ink); font-size: .92rem; font-weight: 650; line-height: 1; text-decoration: none; cursor: pointer; }
+.btn:hover { border-color: var(--ink-3); }
+.btn-soon { background: transparent; color: var(--ink-3); border-style: dashed; cursor: not-allowed; }
+.btn-soon:hover { border-color: var(--rule-2); }
+.soon { padding: 3px 5px; border-radius: 4px; background: var(--surface-2); color: var(--ink-3); font-family: var(--font-mono); font-size: .64rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.btn-ink { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.btn-ink:hover { border-color: var(--ink); opacity: .9; }
+
+/* ---------- key numbers ---------- */
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: clamp(26px, 3vw, 38px) 0 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.stat { min-width: 0; padding: 20px 20px 22px; border-left: 1px solid var(--rule); }
+.stat:first-child { border-left: 0; padding-left: 0; }
+.stat-v { display: block; font-family: var(--font-display); font-size: clamp(2.4rem, 1.5rem + 2.1vw, 3.4rem); font-weight: 800; line-height: 1; letter-spacing: -.04em; font-variation-settings: "opsz" 96, "wdth" 90; }
+.stat-v small { font-size: .52em; letter-spacing: -.01em; margin-left: .03em; color: var(--teal-ink); }
+.stat-l { display: block; margin-top: 10px; font-weight: 700; font-size: .98rem; line-height: 1.3; }
+.stat-n { display: block; margin-top: 6px; font-family: var(--font-mono); font-size: .78rem; line-height: 1.45; color: var(--ink-3); }
+@media (max-width: 960px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat:nth-child(3) { border-left: 0; padding-left: 0; }
+  .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+}
+@media (max-width: 480px) {
+  .stat { padding: 16px 12px 18px; }
+  .stat:nth-child(odd) { padding-left: 0; }
+  .stat-v { font-size: 2.15rem; }
+  .stat-l { font-size: .9rem; }
+  .stat-n { font-size: .72rem; }
+}
+
+/* ---------- figures + lightbox ---------- */
+.teaser { padding-block: 0 clamp(52px, 6vw, 84px); }
+.fig { margin: 0; }
+.fig-card { position: relative; background: var(--fig-card); border: 1px solid var(--rule); border-radius: 14px; padding: clamp(8px, 1.4vw, 18px); box-shadow: 0 1px 2px var(--shadow), 0 10px 30px -18px var(--shadow); }
+.fig-card img { width: 100%; cursor: zoom-in; }
+.zoom { position: absolute; right: 10px; top: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--fig-rule); background: var(--fig-btn); color: var(--fig-ink); font-size: .8rem; font-weight: 650; line-height: 1; cursor: pointer; }
+.zoom:hover { border-color: var(--fig-ink-2); }
+.fig figcaption { max-width: 92ch; margin-top: 12px; font-size: .92rem; line-height: 1.5; color: var(--ink-2); }
+.fig figcaption b { color: var(--ink); }
+.figlink { display: inline-flex; align-items: center; gap: 12px; padding: 6px 14px 6px 6px; border-radius: 10px; border: 1px solid var(--rule-2); background: var(--surface); color: var(--ink); font-size: .9rem; font-weight: 650; line-height: 1.25; text-align: left; cursor: zoom-in; }
+.figlink:hover { border-color: var(--ink-3); }
+.figlink img { width: 104px; height: 44px; object-fit: cover; object-position: left top; border-radius: 6px; border: 1px solid var(--fig-rule); background: var(--fig-card); }
+.figlink span small { display: block; font-weight: 500; font-size: .8rem; color: var(--ink-3); }
+dialog.lb { width: min(1400px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); padding: 0; border: 0; border-radius: 14px; background: var(--fig-card); color: var(--fig-ink); overflow: auto; overscroll-behavior: contain; }
+dialog.lb::backdrop { background: var(--scrim); }
+.lb-bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 18px; background: var(--fig-card); border-bottom: 1px solid var(--fig-rule); }
+.lb-title { font-weight: 700; font-size: .95rem; color: var(--fig-ink); }
+.lb-close { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--fig-rule); background: var(--fig-card); color: var(--fig-ink); font-weight: 650; font-size: .88rem; cursor: pointer; }
+.lb-body { padding: 14px 18px 18px; }
+.lb-body img { width: 100%; }
+.lb-cap { margin-top: 12px; font-size: .92rem; line-height: 1.5; color: var(--fig-ink-2); max-width: 100ch; }
+html.lb-open { overflow: hidden; }
+
+/* ---------- how it works ---------- */
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(14px, 1.8vw, 22px); margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.step { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 22px 22px 24px; border-radius: 14px; background: var(--surface); border: 1px solid var(--rule); }
+.step-k { display: flex; align-items: center; gap: 10px; }
+.step-k::before { counter-increment: step; content: counter(step); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid var(--ink-3); font-family: var(--font-mono); font-size: .8rem; font-weight: 700; color: var(--ink-2); }
+.step p { font-size: .98rem; line-height: 1.55; color: var(--ink-2); }
+.step p b { color: var(--ink); }
+.viz { margin-top: auto; padding-top: 6px; display: grid; gap: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--rule); font-size: .84rem; font-weight: 650; line-height: 1; }
+.mono { font-family: var(--font-mono); font-size: .8rem; line-height: 1.45; color: var(--ink-3); }
+.mono b { color: var(--ink); font-weight: 700; }
+.judge-row { display: grid; grid-template-columns: 5.6rem minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font-size: .86rem; line-height: 1.35; }
+.judge-row b { font-family: var(--font-mono); font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; color: var(--teal-ink); }
+.formula { font-family: var(--font-mono); font-size: .9rem; color: var(--ink); }
+.rewards { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.rewards li { display: flex; align-items: center; gap: 10px; font-size: .86rem; line-height: 1.3; color: var(--ink-2); }
+.rv { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; font-family: var(--font-mono); font-size: .82rem; font-weight: 700; color: var(--chip-fg); }
+.rv-1 { background: var(--chip-1); } .rv-h { background: var(--chip-h); } .rv-0 { background: var(--chip-0); }
+.after-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 22px; }
+.after-steps p { font-size: .92rem; color: var(--ink-3); max-width: 70ch; }
+@media (max-width: 900px) { .steps { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- results ---------- */
+.res-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: clamp(16px, 2vw, 24px); align-items: start; }
+.panel { min-width: 0; padding: clamp(18px, 2.2vw, 26px); border-radius: 14px; background: var(--surface); border: 1px solid var(--rule); }
+.panel-head { display: grid; gap: 6px; margin-bottom: 16px; }
+.panel-head p { font-size: .92rem; line-height: 1.5; color: var(--ink-2); }
+@media (max-width: 960px) { .res-grid { grid-template-columns: minmax(0, 1fr); } }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin-bottom: 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--rule); width: fit-content; max-width: 100%; }
+.seg button { padding: 7px 11px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-2); font-size: .84rem; font-weight: 650; line-height: 1.1; cursor: pointer; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px var(--shadow), inset 0 0 0 1px var(--rule-2); }
+.metric-def { min-height: 2.9em; margin-bottom: 12px; font-size: .86rem; line-height: 1.45; color: var(--ink-3); }
+.bars { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 11.5rem) minmax(0, 1fr) 3.6rem; align-items: center; gap: 10px; min-height: 24px; }
+.bar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .86rem; line-height: 1.2; color: var(--ink-2); }
+.bar-row.ours .bar-name { color: var(--ink); font-weight: 750; }
+.bar-track { position: relative; height: 14px; border-left: 1px solid var(--rule-2); }
+.bar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; background: var(--gray-mark); }
+.bar-row.ours .bar-fill { background: var(--teal); }
+.bar-row.ours-2 .bar-fill { background: var(--teal-2); }
+.bar-row.gpt .bar-fill { background: var(--purple); }
+.bar-val { font-family: var(--font-mono); font-size: .84rem; font-variant-numeric: tabular-nums; text-align: right; color: var(--ink-2); }
+.bar-val.b { font-weight: 700; color: var(--ink); }
+.bar-val.u { text-decoration: underline; text-underline-offset: .2em; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 14px 0 0; padding: 0; list-style: none; font-size: .82rem; color: var(--ink-3); }
+.legend li { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 14px; height: 10px; border-radius: 0 3px 3px 0; background: var(--gray-mark); }
+.sw-ours { background: var(--teal); } .sw-ours2 { background: var(--teal-2); } .sw-gpt { background: var(--purple); }
+.note { margin-top: 12px; font-size: .82rem; line-height: 1.5; color: var(--ink-3); }
+.rl-block + .rl-block { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--rule); }
+.rl-block h4 { margin: 0 0 10px; font-family: var(--font-text); font-size: .9rem; font-weight: 700; color: var(--ink); }
+.rl-group { display: grid; gap: 5px; }
+.rl-group + .rl-group { margin-top: 12px; }
+.rl-cap { font-family: var(--font-mono); font-size: .74rem; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.bar-row.rl { grid-template-columns: minmax(0, 8.5rem) minmax(0, 1fr) 3.6rem; }
+.ref50 { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 1px solid var(--ink-3); }
+.ref-key { display: inline-flex; align-items: center; gap: 6px; }
+.ref-key::before { content: ""; width: 0; height: 12px; border-left: 1px solid var(--ink-3); }
+.big-x { display: flex; align-items: baseline; gap: 10px; margin-top: 10px; }
+.big-x strong { white-space: nowrap; font-family: var(--font-display); font-size: 2rem; font-weight: 800; line-height: 1; letter-spacing: -.03em; }
+.big-x span { font-size: .86rem; color: var(--ink-2); }
+.sub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(16px, 2vw, 24px); margin-top: clamp(16px, 2vw, 24px); }
+@media (max-width: 760px) { .sub-grid { grid-template-columns: minmax(0, 1fr); } }
+.gen-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.gen-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
+.gen-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+.gen-b { font-weight: 700; font-size: .95rem; }
+.gen-v { font-family: var(--font-mono); font-weight: 700; font-size: .95rem; font-variant-numeric: tabular-nums; }
+.gen-s { grid-column: 1 / -1; font-size: .84rem; color: var(--ink-3); }
+.rank { display: inline-block; margin-left: 6px; padding: 2px 6px; border-radius: 4px; background: var(--teal-wash); color: var(--teal-ink); font-family: var(--font-mono); font-size: .7rem; font-weight: 700; letter-spacing: .04em; vertical-align: 2px; }
+.rank-2 { background: var(--surface-2); color: var(--ink-2); }
+.dom { font-weight: 500; font-size: .8rem; color: var(--ink-3); }
+
+/* ---------- full tables ---------- */
+details.more { margin-top: clamp(16px, 2vw, 24px); border-radius: 14px; border: 1px solid var(--rule); background: var(--surface); }
+details.more > summary { display: flex; align-items: center; gap: 10px; padding: 16px 20px; cursor: pointer; font-weight: 700; list-style: none; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::before { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--ink-2); border-bottom: 2px solid var(--ink-2); transform: rotate(-45deg); transition: transform .15s; }
+details.more[open] > summary::before { transform: rotate(45deg); }
+details.more > summary span { font-weight: 500; color: var(--ink-3); font-size: .9rem; }
+.more-body { display: grid; gap: 28px; padding: 4px 20px 22px; }
+.tbl-wrap { overflow-x: auto; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); }
+table { width: 100%; border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; }
+caption { caption-side: top; padding: 0 0 10px; text-align: left; font-size: .9rem; line-height: 1.45; color: var(--ink-2); }
+caption b { color: var(--ink); }
+th, td { padding: 7px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--rule); }
+th:first-child, td:first-child { text-align: left; }
+thead th { font-weight: 700; color: var(--ink); vertical-align: bottom; }
+thead tr:first-child th { border-bottom-color: var(--rule-2); }
+tbody th[scope="rowgroup"] { padding-top: 12px; font-style: italic; font-weight: 600; color: var(--ink-3); text-align: left; }
+tr.ours-row td, tr.ours-row th { background: var(--teal-wash); }
+td.b { font-weight: 800; }
+td.u span { text-decoration: underline; text-underline-offset: .2em; }
+.tbl-note { margin-top: 8px; font-size: .8rem; color: var(--ink-3); }
+
+/* ---------- benchmark ---------- */
+.bench { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(20px, 3vw, 44px); align-items: start; }
+@media (max-width: 960px) { .bench { grid-template-columns: minmax(0, 1fr); } }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+.facts li { padding: 14px 12px 14px 0; border-bottom: 1px solid var(--rule); }
+.facts strong { display: block; font-family: var(--font-display); font-size: 1.9rem; font-weight: 800; line-height: 1; letter-spacing: -.03em; }
+.facts span { display: block; margin-top: 6px; font-size: .88rem; line-height: 1.35; color: var(--ink-2); }
+.types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.types figure { margin: 0; }
+.types img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 8px; border: 1px solid var(--rule); background: var(--surface-2); }
+.types figcaption { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: .86rem; font-weight: 700; }
+.types figcaption span { font-family: var(--font-mono); font-weight: 600; color: var(--ink-3); }
+@media (max-width: 480px) { .types { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mix { display: flex; gap: 2px; height: 10px; margin: 16px 0 6px; }
+.mix span { border-radius: 2px; background: var(--teal); }
+.mix span:nth-child(2) { background: var(--teal-2); }
+.mix span:nth-child(n+3) { background: var(--gray-mark); }
+.bench-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 18px; }
+
+/* ---------- limits, abstract, cite, footer ---------- */
+.limits { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px 28px; align-items: center; padding: 22px 24px; border-radius: 14px; border: 1px solid var(--rule); background: var(--surface); }
+.limits p { max-width: 70ch; font-size: .98rem; color: var(--ink-2); }
+.limits p b { color: var(--ink); }
+@media (max-width: 760px) { .limits { grid-template-columns: minmax(0, 1fr); } }
+details.abs { margin-top: 18px; border-radius: 14px; border: 1px solid var(--rule); background: var(--surface); }
+details.abs > summary { padding: 16px 20px; cursor: pointer; font-weight: 700; }
+details.abs > p { max-width: 75ch; padding: 0 20px 20px; color: var(--ink-2); }
+.cite-box { position: relative; border-radius: 12px; background: var(--surface); border: 1px solid var(--rule); }
+.cite-box pre { margin: 0; padding: 18px 112px 18px 20px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: .86rem; line-height: 1.6; color: var(--ink); }
+.copy { position: absolute; right: 10px; top: 10px; }
+@media (max-width: 560px) { .cite-box pre { padding: 60px 20px 18px; } }
+.site-foot { padding-block: 28px calc(28px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--rule); font-size: .86rem; color: var(--ink-3); }
+.site-foot .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<!-- =====================================================================
+  TODO (page owner), once the paper is public:
+  1. VENUE: replace the "Under review" pill (TODO(venue)). Don't name the venue during review.
+  2. LINKS: each .btn-soon has a TODO(url). Add the href, drop role/aria-disabled and the "soon" tag.
+  3. BIBTEX: update venue/note in #bibtex (TODO(bibtex)) once published.
+  Never link or ship the confidential review-copy PDF.
+====================================================================== -->
+
+<header class="site-head">
+  <div class="wrap head-inner">
+    <a class="brand" href="#top" aria-label="ArtifactReward, back to top">
+      <img src="static/mascot_64.png" width="64" height="64" alt="" decoding="async">
+      <span class="brand-name">ArtifactReward</span>
+    </a>
+    <nav class="site-nav" aria-label="Sections">
+      <ul>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#results">Results</a></li>
+        <li><a href="#benchmark">Benchmark</a></li>
+        <li><a href="#cite">Cite</a></li>
+      </ul>
+    </nav>
+    <button class="theme-toggle" id="theme-toggle" type="button" aria-pressed="false" title="Switch to dark theme">
+      <svg class="icon i-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></svg>
+      <svg class="icon i-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/></svg>
+      <span class="sr-only">Dark theme</span>
+    </button>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+
+<!-- ============================ HERO ============================ -->
+<section class="hero" id="top" aria-labelledby="paper-title">
+  <div class="wrap">
+    <h1 class="np" id="paper-title"><span class="np-name">ArtifactReward</span><span class="sr-only">: </span><span class="np-sub">Learning Human Preferences for Web Artifact Generation</span></h1>
+    <p class="lede">A generative reward model trained on pairwise human judgments of web artifacts. It reads <strong>source code, screenshots and a browser report</strong>, predicts which candidate people prefer, and works as a <strong>fast reward for website-generation RL</strong>.</p>
+    <div class="byline">
+      <div class="byline-who">
+        <p class="authors"><span>Xilin Wei</span>, <span>Xianwei Zhuang</span>, <span>Hongbo Zhao</span>, <span>Yuchi Wang</span>, <span>Tiancheng Gu</span>, <span>Xinyu Fang</span>, <span>Zhixun Li</span>, <span>Qihan Ren</span>, <span>Dahua Lin</span>, <span>Hang Zhang</span>, <span>Shuai Bai</span>, <span>Dayiheng Liu</span></p>
+        <p class="affils">Qwen Team</p>
+      </div>
+      <div class="byline-bar">
+        <!-- TODO(venue): replace with the venue badge once the paper is accepted and public. -->
+        <p class="status">Under review</p>
+        <ul class="links">
+          <li><!-- TODO(url): paper PDF --><a class="btn btn-soon" role="link" aria-disabled="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>Paper <span class="soon">soon</span></a></li>
+          <li><!-- TODO(url): arXiv --><a class="btn btn-soon" role="link" aria-disabled="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>arXiv <span class="soon">soon</span></a></li>
+          <li><!-- TODO(url): code --><a class="btn btn-soon" role="link" aria-disabled="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>Code <span class="soon">soon</span></a></li>
+          <li><!-- TODO(url): ArtifactRewardBench data --><a class="btn btn-soon" role="link" aria-disabled="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg>Benchmark <span class="soon">soon</span></a></li>
+          <li><a class="btn btn-ink" href="#cite"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 7h4v4c0 3-1.6 5-4 6M15 7h4v4c0 3-1.6 5-4 6"/></svg>BibTeX</a></li>
+        </ul>
+      </div>
+    </div>
+
+    <h2 class="sr-only">Key results</h2>
+    <ul class="stats">
+      <li class="stat"><span class="stat-v">67.20<small>%</small></span><span class="stat-l">Overall accuracy on ArtifactRewardBench</span><span class="stat-n">Highest among the evaluated models</span></li>
+      <li class="stat"><span class="stat-v">+5.6<small>pp</small></span><span class="stat-l">General-web both-order accuracy vs. GPT-6.1-Sol</span><span class="stat-n">60.00% vs. 54.40%</span></li>
+      <li class="stat"><span class="stat-v">63.9<small>%</small></span><span class="stat-l">Human win rate vs. Base after RL</span><span class="stat-n">CodeArena, non-tied pairs, significant</span></li>
+      <li class="stat"><span class="stat-v">13.3<small>×</small></span><span class="stat-l">Faster reward evaluation</span><span class="stat-n">Mean 1.23 vs. 16.31 min per task against a GPT-6-Astra agentic judge</span></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============================ TEASER (Fig. 1) ============================ -->
+<section class="teaser" id="overview" aria-label="Overview figure">
+  <div class="wrap">
+    <figure class="fig">
+      <div class="fig-card">
+        <img src="static/fig1_overview.webp" width="2490" height="1265" decoding="async" fetchpriority="high"
+             data-lb data-title="Figure 1. ArtifactReward overview"
+             alt="Figure 1. (a) For the request 'A vibrant, responsive portfolio of draggable project cards, each with a bold purple-to-pink gradient header', ArtifactReward reads two candidates' source code, screenshots and DOM reports and prefers A in both orders, matching the human choice, while Qwen3.8-27B prefers B. (b) ArtifactReward as an RL reward: human win rate vs. Base on CodeArena 63.9 versus 60.8 for an agentic judge, and judge time 1.23 versus 16.31 minutes, 13.3 times faster. (c) Radar chart of agreement with human preferences comparing ArtifactReward, GPT-6.1-Sol and UR-Think-7B, and examples of the six artifact types.">
+        <button class="zoom" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>Enlarge</button>
+      </div>
+      <figcaption><b>Figure 1.</b> (a) Trained on pairwise human comparisons, ArtifactReward predicts preferences from source code, screenshots and DOM reports with chain-of-thought (CoT) or agentic judging. (b) Its judgments serve as rewards for website-generation RL. (c) Agreement with human preferences on ArtifactRewardBench and WebDevJudge, with examples of the six artifact groups.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================ HOW IT WORKS ============================ -->
+<section class="band band-alt" id="how" aria-labelledby="how-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2 id="how-title">How it works</h2>
+    </div>
+    <ol class="steps">
+      <li class="step">
+        <div class="step-k"><h3>See the whole artifact</h3></div>
+        <p>Each candidate is given as its <b>source code</b>, rendered <b>screenshots</b> and a Playwright <b>DOM report</b> that lists uncaught JavaScript errors and the DOM-node count.</p>
+        <div class="viz">
+          <div class="chips"><span class="chip">&lt;/&gt; Source code</span><span class="chip">Screenshots</span><span class="chip">DOM report</span></div>
+          <p class="mono">Candidate A · Uncaught JS errors: <b>none</b> · DOM: <b>1,039</b> nodes</p>
+        </div>
+      </li>
+      <li class="step">
+        <div class="step-k"><h3>Judge like a reviewer</h3></div>
+        <p>Fine-tuned on judgments whose final choice matches the human label, it returns one preferred candidate. Two variants:</p>
+        <div class="viz">
+          <div class="judge-row"><b>CoT</b><span>Writes a short critique and picks one, in a single pass.</span></div>
+          <div class="judge-row"><b>Agentic</b><span>Can also inspect files, run the pages and check them in a browser.</span></div>
+        </div>
+      </li>
+      <li class="step">
+        <div class="step-k"><h3>Reward the generator</h3></div>
+        <p>Each of the 8 rollouts per request is compared with a fixed reference, once in each order. The two votes become its reward for GSPO.</p>
+        <div class="viz">
+          <ul class="rewards">
+            <li><span class="rv rv-1">1</span>Both orders prefer the rollout</li>
+            <li><span class="rv rv-h">½</span>The orders disagree (not a predicted tie)</li>
+            <li><span class="rv rv-0">0</span>Both orders prefer the reference</li>
+          </ul>
+        </div>
+      </li>
+    </ol>
+    <div class="after-steps">
+      <button class="figlink" type="button" data-lb-src="static/fig2_pipeline.webp" data-title="Figure 2. ArtifactReward judgment pipeline"
+              data-alt="Figure 2. (a) ArtifactReward judging: the input is the request plus each candidate's source code, screenshots and DOM report; ArtifactReward-CoT writes a compact critique and a choice in one pass, while ArtifactReward-Agentic reasons, acts with file, shell and Playwright tools, observes, and concludes. (b) Learning human preferences: CoT targets and agentic trajectories from a teacher without access to the label are kept only if their final choice equals the human label, and train separate checkpoints. (c) Website-generation RL: eight rollouts from the 2.4T Base Model are each compared with a fixed reference in A/B and B/A order; the reward is 1, one half or 0 and feeds a GSPO update."
+              data-cap="Figure 2. Human comparisons supply candidate-preference supervision; compact judgment targets and agentic trajectories train separate checkpoints. Natural CoT judges the supplied evidence in one response. Agentic CoT uses file and shell tools to inspect the original artifacts and, when needed, execute browser checks. Terminal choices support held-out evaluation and reward construction from comparisons with fixed references.">
+        <img src="static/fig2_pipeline.webp" width="2490" height="995" alt="" loading="lazy" decoding="async">
+        <span>Full pipeline <small>Figure 2</small></span>
+      </button>
+      <p>The CoT variant provides the RL reward and stays fixed while the policy is updated.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ RESULTS ============================ -->
+<section class="band" id="results" aria-labelledby="results-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2 id="results-title">Results</h2>
+      <p>Agreement with human preferences on ArtifactRewardBench, transfer to other preference benchmarks, and use as a reward for website-generation RL.</p>
+    </div>
+
+    <div class="res-grid">
+      <!-- Leaderboard (Table 2) -->
+      <div class="panel" id="leaderboard">
+        <div class="panel-head">
+          <h3>ArtifactRewardBench leaderboard</h3>
+          <p>Agreement with human preferences (%) on 1,000 pairs, each judged in both candidate orders.</p>
+        </div>
+        <div class="seg" role="tablist" aria-label="Metric">
+          <button type="button" role="tab" id="tab-acc" aria-controls="lb-panel" aria-selected="true" data-metric="acc">Accuracy</button>
+          <button type="button" role="tab" id="tab-bo" aria-controls="lb-panel" aria-selected="false" tabindex="-1" data-metric="bo">Both-order</button>
+          <button type="button" role="tab" id="tab-gw" aria-controls="lb-panel" aria-selected="false" tabindex="-1" data-metric="gw">General web</button>
+          <button type="button" role="tab" id="tab-ae" aria-controls="lb-panel" aria-selected="false" tabindex="-1" data-metric="ae">Aesthetics</button>
+        </div>
+        <div id="lb-panel" role="tabpanel" aria-labelledby="tab-acc">
+          <p class="metric-def" id="metric-def">Overall accuracy: the share of individual judgments, over both orders, that pick the human-preferred candidate.</p>
+          <ul class="bars" id="lb-bars"></ul>
+        </div>
+        <ul class="legend">
+          <li><span class="sw sw-ours"></span>ArtifactReward-CoT (ours)</li>
+          <li><span class="sw sw-ours2"></span>ArtifactReward-Agentic (ours)</li>
+          <li><span class="sw sw-gpt"></span>GPT-6.1-Sol</li>
+          <li><span class="sw"></span>Other models</li>
+        </ul>
+        <p class="note">Bold marks the best score and underline the second best, as in the paper. Benchmark curation was informed by model results, so these comparisons are descriptive.</p>
+      </div>
+
+      <!-- RL (Table 4) -->
+      <div class="panel" id="rl">
+        <div class="panel-head">
+          <h3>As an RL reward</h3>
+          <p>Two policies trained from the same 2.4T-parameter Base Model with identical GSPO settings, one per reward provider.</p>
+        </div>
+        <div class="rl-block">
+          <h4>Human win rate vs. Base (%, non-tied)</h4>
+          <div class="rl-group">
+            <p class="rl-cap">CodeArena</p>
+            <div class="bar-row rl ours"><span class="bar-name">ArtifactReward</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:91.29%"></span><span class="ref50" style="left:71.43%"></span></span><span class="bar-val b">63.9*</span></div>
+            <div class="bar-row rl"><span class="bar-name">Agentic judge</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:86.86%"></span><span class="ref50" style="left:71.43%"></span></span><span class="bar-val">60.8*</span></div>
+          </div>
+          <div class="rl-group">
+            <p class="rl-cap">DirectHTML</p>
+            <div class="bar-row rl ours"><span class="bar-name">ArtifactReward</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:79.14%"></span><span class="ref50" style="left:71.43%"></span></span><span class="bar-val b">55.4</span></div>
+            <div class="bar-row rl"><span class="bar-name">Agentic judge</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:72.71%"></span><span class="ref50" style="left:71.43%"></span></span><span class="bar-val">50.9</span></div>
+          </div>
+          <p class="note"><span class="ref-key">50% line</span> · Agentic judge = GPT-6-Astra-powered. * Bonferroni-adjusted p &lt; 0.05 vs. Base. Head to head, the ArtifactReward policy shows a modest numerical advantage over the agentic-judge policy (51.8% CodeArena, 53.2% DirectHTML win rate).</p>
+        </div>
+        <div class="rl-block">
+          <h4>Mean judge time per task (minutes)</h4>
+          <div class="rl-group">
+            <div class="bar-row rl ours"><span class="bar-name">ArtifactReward</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:7.24%"></span></span><span class="bar-val b">1.23</span></div>
+            <div class="bar-row rl"><span class="bar-name">Agentic judge</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:95.94%"></span></span><span class="bar-val">16.31</span></div>
+          </div>
+          <div class="big-x"><strong>13.3×</strong><span>faster. RL training to the evaluated checkpoints: 26 h vs. 63 h (40 vs. 75 steps).</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sub-grid">
+      <!-- Generalization (Table 3) -->
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Other preference benchmarks</h3>
+          <p>Accuracy (%). WebDevJudge is the in-domain reference; preference training includes no poster or vision-language tasks.</p>
+        </div>
+        <ul class="gen-list">
+          <li><span class="gen-b">WebDevJudge <small class="dom">in-domain</small> <span class="rank">Best</span></span><span class="gen-v">84.95</span><span class="gen-s">GPT-6.1-Sol 84.40 · best preference-model baseline 67.34</span></li>
+          <li><span class="gen-b">PosterRewardBench <span class="rank rank-2">2nd</span></span><span class="gen-v">83.88</span><span class="gen-s">GPT-6.1-Sol 88.30 · best preference-model baseline 60.69</span></li>
+          <li><span class="gen-b">VL-RewardBench <span class="rank rank-2">2nd</span></span><span class="gen-v">77.39</span><span class="gen-s">GPT-6.1-Sol 84.00 · best preference-model baseline 74.94</span></li>
+        </ul>
+      </div>
+      <!-- Ablation (Table 5) -->
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Rendered evidence helps</h3>
+          <p>Both-order accuracy (%), averaged over the two tracks, for models retrained on the same 20k records.</p>
+        </div>
+        <div class="rl-group">
+          <div class="bar-row rl"><span class="bar-name">HTML only</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:70.71%"></span></span><span class="bar-val">49.50</span></div>
+          <div class="bar-row rl"><span class="bar-name">+ Screenshots</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:76.43%"></span></span><span class="bar-val">53.50</span></div>
+          <div class="bar-row rl"><span class="bar-name">+ DOM report</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:74.86%"></span></span><span class="bar-val">52.40</span></div>
+          <div class="bar-row rl ours"><span class="bar-name">+ Both (full)</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:79.14%"></span></span><span class="bar-val b">55.40</span></div>
+        </div>
+        <div class="big-x"><strong>+5.9 pp</strong><span>over HTML alone. On the aesthetic track, screenshots alone score highest (51.00).</span></div>
+      </div>
+    </div>
+
+    <details class="more">
+      <summary>Full result tables <span>Tables 2 to 5 from the paper</span></summary>
+      <div class="more-body">
+        <div class="tbl-wrap" tabindex="0" role="region" aria-label="Table 2, scrolls sideways on small screens">
+          <table>
+            <caption><b>Table 2. Human preference alignment on ArtifactRewardBench.</b> Scores (%) on 1,000 pairs, 500 per track. Both-order requires correct predictions in both candidate orders; Accuracy measures per-order correctness; Swap measures order consistency. Bold = best, underline = second best.</caption>
+            <thead>
+              <tr><th scope="col" rowspan="2">Model</th><th scope="colgroup" colspan="2">Overall</th><th scope="colgroup" colspan="2">General web</th><th scope="colgroup" colspan="2">Aesthetics</th></tr>
+              <tr><th scope="col">Both-order</th><th scope="col">Accuracy</th><th scope="col">Both-order</th><th scope="col">Swap</th><th scope="col">Both-order</th><th scope="col">Swap</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="rowgroup" colspan="7">Closed-source foundation models</th></tr>
+              <tr><td>Gemini-4-Hydrogen</td><td>40.00</td><td>57.70</td><td>46.20</td><td>71.20</td><td>33.80</td><td>52.80</td></tr>
+              <tr><td>Grok-4.7</td><td>47.00</td><td>57.65</td><td>51.00</td><td>75.20</td><td>43.00</td><td>72.20</td></tr>
+              <tr><td>Gemini-4-Argon</td><td>53.90</td><td>63.15</td><td>52.80</td><td>78.40</td><td class="u"><span>55.00</span></td><td>84.40</td></tr>
+              <tr><td>GPT-6.1-Sol</td><td>56.00</td><td>61.70</td><td>54.40</td><td class="u"><span>86.80</span></td><td class="b">57.60</td><td class="u"><span>90.40</span></td></tr>
+            </tbody>
+            <tbody>
+              <tr><th scope="rowgroup" colspan="7">Open-weight foundation models</th></tr>
+              <tr><td>HY4</td><td>44.40</td><td>56.00</td><td>44.40</td><td>61.80</td><td>44.40</td><td>66.60</td></tr>
+              <tr><td>MiMo-V2.6-Pro</td><td>47.90</td><td>61.10</td><td>48.40</td><td>72.00</td><td>47.40</td><td>73.80</td></tr>
+              <tr><td>Qwen3.8-27B</td><td>50.80</td><td>62.20</td><td>55.40</td><td>82.00</td><td>46.20</td><td>72.20</td></tr>
+              <tr><td>Qwen3.8-Max</td><td>51.40</td><td>62.75</td><td>49.60</td><td>74.00</td><td>53.20</td><td>80.20</td></tr>
+              <tr><td>Kimi-K3.1-Pro</td><td>54.70</td><td>63.20</td><td>55.40</td><td>82.60</td><td>54.00</td><td>81.40</td></tr>
+            </tbody>
+            <tbody>
+              <tr><th scope="rowgroup" colspan="7">Preference models</th></tr>
+              <tr><td>UR-Think-7B</td><td>38.20</td><td>52.65</td><td>36.40</td><td>68.40</td><td>40.00</td><td>73.60</td></tr>
+              <tr><td>UR-2.0-7B</td><td>41.00</td><td>54.20</td><td>42.40</td><td>74.60</td><td>39.60</td><td>72.60</td></tr>
+              <tr><td>UIClip</td><td>52.00</td><td>52.00</td><td>49.00</td><td class="b">99.80</td><td class="u"><span>55.00</span></td><td class="b">100.00</td></tr>
+            </tbody>
+            <tbody>
+              <tr><th scope="rowgroup" colspan="7">Ours</th></tr>
+              <tr class="ours-row"><td><b>ArtifactReward-Agentic</b></td><td class="u"><span>56.80</span></td><td class="u"><span>66.45</span></td><td class="u"><span>59.40</span></td><td>86.20</td><td>54.20</td><td>74.00</td></tr>
+              <tr class="ours-row"><td><b>ArtifactReward-CoT</b></td><td class="b">57.50</td><td class="b">67.20</td><td class="b">60.00</td><td>86.40</td><td class="u"><span>55.00</span></td><td>74.20</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="tbl-wrap" tabindex="0" role="region" aria-label="Table 3, scrolls sideways on small screens">
+          <table>
+            <caption><b>Table 3. Cross-domain preference generalization.</b> Accuracy (%), with WebDevJudge as the in-domain reference. Dashes mark unavailable results.</caption>
+            <thead><tr><th scope="col">Model</th><th scope="col">WebDevJudge</th><th scope="col">PosterRewardBench</th><th scope="col">VL-RewardBench</th></tr></thead>
+            <tbody>
+              <tr><td>GPT-6.1-Sol</td><td class="u"><span>84.40</span></td><td class="b">88.30</td><td class="b">84.00</td></tr>
+              <tr><td>UIClip</td><td>44.22</td><td>42.13</td><td>—</td></tr>
+              <tr><td>UR-2.0-7B</td><td>66.51</td><td>60.69</td><td>66.72</td></tr>
+              <tr><td>UR-Think-7B</td><td>67.34</td><td>58.05</td><td>74.94</td></tr>
+              <tr class="ours-row"><td><b>ArtifactReward</b></td><td class="b">84.95</td><td class="u"><span>83.88</span></td><td class="u"><span>77.39</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="tbl-wrap" tabindex="0" role="region" aria-label="Table 4, scrolls sideways on small screens">
+          <table>
+            <caption><b>Table 4. Human preference and RL cost.</b> The first two rows compare against Base Model; the last row is the ArtifactReward-trained policy's win rate against the policy trained with the agentic judge. * Bonferroni-adjusted p &lt; 0.05 against Base Model.</caption>
+            <thead>
+              <tr><th scope="col" rowspan="2">Reward</th><th scope="colgroup" colspan="2">RL training</th><th scope="col">Judge</th><th scope="colgroup" colspan="2">Win rate (%)</th></tr>
+              <tr><th scope="col">Steps</th><th scope="col">Hours</th><th scope="col">Time (min/task)</th><th scope="col">CodeArena</th><th scope="col">DirectHTML</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>GPT-6-Astra</td><td>75</td><td>63</td><td>16.31</td><td>60.8*</td><td>50.9</td></tr>
+              <tr class="ours-row"><td><b>ArtifactReward</b></td><td>40</td><td>26</td><td>1.23</td><td>63.9*</td><td>55.4</td></tr>
+              <tr><td>ArtifactReward vs. GPT-6-Astra</td><td></td><td></td><td></td><td>51.8</td><td>53.2</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="tbl-wrap" tabindex="0" role="region" aria-label="Table 5, scrolls sideways on small screens">
+          <table>
+            <caption><b>Table 5. Website representation ablation</b> with 20k training records: Both-Order Accuracy (%). Report = rendering report.</caption>
+            <thead><tr><th scope="col">Input configuration</th><th scope="col">Overall</th><th scope="col">General web</th><th scope="col">Aesthetics</th></tr></thead>
+            <tbody>
+              <tr><td>HTML only</td><td>49.50</td><td>52.00</td><td>47.00</td></tr>
+              <tr><td>HTML + Screenshots</td><td>53.50</td><td>56.00</td><td class="b">51.00</td></tr>
+              <tr><td>HTML + Report</td><td>52.40</td><td>57.20</td><td>47.60</td></tr>
+              <tr class="ours-row"><td><b>HTML + Both (full)</b></td><td class="b">55.40</td><td class="b">61.20</td><td>49.60</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+  </div>
+</section>
+
+<!-- ============================ BENCHMARK ============================ -->
+<section class="band band-alt" id="benchmark" aria-labelledby="bench-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2 id="bench-title">ArtifactRewardBench</h2>
+      <p>1,000 human-labeled comparisons of browser-rendered artifacts, with separate general-web and aesthetic tracks. Every pair is judged in both candidate orders, so a judge is scored on agreement with people and on consistency when the candidates swap places.</p>
+    </div>
+    <div class="bench">
+      <div>
+        <ul class="facts">
+          <li><strong>1,000</strong><span>human-labeled pairs</span></li>
+          <li><strong>500 + 500</strong><span>general-web and aesthetic tracks</span></li>
+          <li><strong>6</strong><span>artifact groups, 27 purpose categories</span></li>
+          <li><strong>577</strong><span>request groups</span></li>
+          <li><strong>235.6K</strong><span>human votes from 1,100+ annotators in the collection</span></li>
+          <li><strong>68.5K</strong><span>training pairs, no overlap with the benchmark</span></li>
+        </ul>
+        <div class="bench-foot">
+          <button class="figlink" type="button" data-lb-src="static/fig3_data.webp" data-title="Figure 3. Data and benchmark construction"
+                  data-alt="Figure 3. Collection: 92.7K requests from Arena and synthetic sources in 27 categories, Chinese and English, HTML and React; 30+ generators produce 210K artifacts; pairing gives 92.0K candidate pairs. Verification: 182K renders with code, screenshot and runtime evidence; 235.6K votes from 1,100+ annotators, ties re-annotated; 72.7K pairs remain. Split and curation: identity split, track assignment by LLM majority plus human check, expert review. Outputs: a 68.5K-pair training set with no benchmark overlap and ArtifactRewardBench with 1,000 pairs in 577 request groups, 500 general web and 500 aesthetics, across Pages 545, Apps 181, Animation 106, Data viz 103, Games 40 and 3D 25."
+                  data-cap="Figure 3. Request and candidate collection are followed by rendered evidence and human preference annotation. The shared preference inventory supplies a 68.5K-pair training resource and a benchmark branch with model-majority query classification and human review. ArtifactRewardBench contains 1K evaluation instances, with 500 in each track.">
+            <img src="static/fig3_data.webp" width="2490" height="965" alt="" loading="lazy" decoding="async">
+            <span>Data pipeline <small>Figure 3</small></span>
+          </button>
+        </div>
+      </div>
+      <ul class="types">
+        <li><figure><img src="static/types/pages_1.webp" width="640" height="400" loading="lazy" decoding="async" alt="Example from the Pages group: a landing page for an AI infrastructure product."><figcaption>Pages <span>545</span></figcaption></figure></li>
+        <li><figure><img src="static/types/apps_1.webp" width="640" height="400" loading="lazy" decoding="async" alt="Example from the Apps group: a focus-timer app showing 25:00."><figcaption>Apps <span>181</span></figcaption></figure></li>
+        <li><figure><img src="static/types/animation_1.webp" width="640" height="400" loading="lazy" decoding="async" alt="Example from the Animation group: glowing NEON STATIC title animation."><figcaption>Animation <span>106</span></figcaption></figure></li>
+        <li><figure><img src="static/types/dataviz_1.webp" width="640" height="400" loading="lazy" decoding="async" alt="Example from the Data viz group: a citation network graph dashboard."><figcaption>Data viz <span>103</span></figcaption></figure></li>
+        <li><figure><img src="static/types/games_1.webp" width="640" height="400" loading="lazy" decoding="async" alt="Example from the Games group: the start screen of a neon racing game."><figcaption>Games <span>40</span></figcaption></figure></li>
+        <li><figure><img src="static/types/3d_1.webp" width="640" height="400" loading="lazy" decoding="async" alt="Example from the 3D group: a rendered blue crystal-like 3D scene."><figcaption>3D <span>25</span></figcaption></figure></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ LIMITATIONS + ABSTRACT ============================ -->
+<section class="band" id="limits" aria-labelledby="limits-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2 id="limits-title">Limitations</h2>
+    </div>
+    <div class="limits">
+      <p><b>Content claims and requested style are still hard.</b> In two post-hoc cases, ArtifactReward preferred a page claiming "20 per bin" while it displayed 19 and 21, and preferred large countdown digits when the request asked for a quiet, minimal page. GPT-6.1-Sol matched the human choice in both. These examples do not estimate how often such failures occur.</p>
+      <button class="figlink" type="button" data-lb-src="static/fig4_failures.webp" data-title="Figure 4. Preference-judgment failure cases"
+              data-alt="Figure 4. (a) Claim-count mismatch: for a request with 100 counties in five quantile bins, human-preferred candidate A shows Q1 = 20 and Q2 = 20, while alternative B claims 20 per bin but shows Q1 = 19 and Q2 = 21. (b) Salience vs. restraint: for a quiet, minimal coming-soon page, human-preferred A has a light title and unboxed timer, while B has a larger title and a timer card. In both cases and both input orders, GPT-6.1-Sol picks A and ArtifactReward picks B."
+              data-cap="Figure 4. Two post-hoc cases show (a) a contradiction between claims and counts (20 counties claimed per bin versus 19 and 21 displayed) and (b) salience versus restraint, where larger countdown digits conflict with the requested minimal style. In both orders, GPT-6.1-Sol matches human preference, while ArtifactReward selects the alternative.">
+        <img src="static/fig4_failures.webp" width="2490" height="720" alt="" loading="lazy" decoding="async">
+        <span>Failure cases <small>Figure 4</small></span>
+      </button>
+    </div>
+    <details class="abs">
+      <summary>Abstract</summary>
+      <p>Optimizing web artifacts for human preferences requires reward models that capture visual and implementation quality and provide efficient feedback for training. We introduce ArtifactReward, a generative reward model trained on pairwise human judgments of web artifacts. It combines source code, rendered screenshots, and browser reports to predict preferences through critique-based or agentic judging. We use its preference judgments as rewards for website-generation reinforcement learning. We also introduce ArtifactRewardBench, comprising 1,000 human-labeled comparisons across six artifact groups, with separate overall-quality and aesthetic tracks. Evaluation in both candidate orders measures preference agreement and selection consistency. ArtifactReward achieves the highest overall accuracy among the evaluated models (67.20%) and selects the human-preferred candidate in both orders on 60.00% of general-web pairs, compared with 54.40% for GPT-6.1-Sol. It also outperforms the evaluated specialized preference models across external preference benchmarks, including WebDevJudge, PosterRewardBench, and VL-RewardBench. In downstream reinforcement learning, its rewards yield a policy with a 63.9% non-tied human win rate against the base model on CodeArena. Mean reward-evaluation task duration is 1.23 minutes, compared with 16.31 minutes for a GPT-6-Astra-powered agentic judge. These results support learned website preferences as practical generation rewards in downstream reinforcement learning.</p>
+    </details>
+  </div>
+</section>
+
+<!-- ============================ CITE ============================ -->
+<section class="band band-alt" id="cite" aria-labelledby="cite-title">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2 id="cite-title">Cite</h2>
+    </div>
+    <div class="cite-box">
+      <!-- TODO(bibtex): update venue/note once published. -->
+      <pre id="bibtex">@misc{wei2026artifactreward,
+  title  = {ArtifactReward: Learning Human Preferences for Web Artifact Generation},
+  author = {Xilin Wei and Xianwei Zhuang and Hongbo Zhao and Yuchi Wang and Tiancheng Gu and Xinyu Fang and Zhixun Li and Qihan Ren and Dahua Lin and Hang Zhang and Shuai Bai and Dayiheng Liu},
+  year   = {2026},
+  note   = {Under review}
+}</pre>
+      <button class="btn copy" id="copy-bib" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span></button>
+    </div>
+    <p class="sr-only" id="copy-status" aria-live="polite"></p>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <span>ArtifactReward · Qwen Team · Figures from the paper</span>
+    <a href="#top">Back to top</a>
+  </div>
+</footer>
+
+<!-- ============================ LIGHTBOX ============================ -->
+<dialog class="lb" id="lb" aria-labelledby="lb-title">
+  <div class="lb-bar">
+    <span class="lb-title" id="lb-title"></span>
+    <button class="lb-close" id="lb-close" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>Close</button>
+  </div>
+  <div class="lb-body">
+    <p class="lb-cap" id="lb-cap"></p>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  'use strict';
+  var root = document.documentElement;
+
+  /* ---------- theme toggle (system by default; explicit choice is remembered) ---------- */
+  var toggle = document.getElementById('theme-toggle');
+  var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function effectiveTheme() {
+    var t = root.getAttribute('data-theme');
+    if (t === 'light' || t === 'dark') return t;
+    return mq && mq.matches ? 'dark' : 'light';
+  }
+  function syncToggle() {
+    var dark = effectiveTheme() === 'dark';
+    toggle.setAttribute('aria-pressed', dark ? 'true' : 'false');
+    toggle.title = dark ? 'Switch to light theme' : 'Switch to dark theme';
+  }
+  toggle.addEventListener('click', function () {
+    var next = effectiveTheme() === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('ar-theme', next); } catch (e) { /* storage unavailable */ }
+    syncToggle();
+  });
+  if (mq) {
+    var onScheme = function () { if (!root.getAttribute('data-theme')) syncToggle(); };
+    if (mq.addEventListener) mq.addEventListener('change', onScheme); else if (mq.addListener) mq.addListener(onScheme);
+  }
+  syncToggle();
+
+  /* ---------- scroll-spy for the section nav ---------- */
+  var navLinks = Array.prototype.slice.call(document.querySelectorAll('.site-nav a'));
+  if ('IntersectionObserver' in window) {
+    var byId = {};
+    navLinks.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (!en.isIntersecting) return;
+        navLinks.forEach(function (a) { a.removeAttribute('aria-current'); });
+        var link = byId[en.target.id];
+        if (link) link.setAttribute('aria-current', 'true');  // sections without a nav entry leave none highlighted
+      });
+    }, { rootMargin: '-45% 0px -50% 0px' });
+    ['overview', 'how', 'results', 'benchmark', 'limits', 'cite'].forEach(function (id) { var s = document.getElementById(id); if (s) io.observe(s); });
+  }
+
+  /* ---------- leaderboard (Table 2) ---------- */
+  // [name, kind, overall both-order, overall accuracy, general-web both-order, aesthetics both-order]
+  var MODELS = [
+    ['Gemini-4-Hydrogen', 'other', 40.00, 57.70, 46.20, 33.80],
+    ['Grok-4.7', 'other', 47.00, 57.65, 51.00, 43.00],
+    ['Gemini-4-Argon', 'other', 53.90, 63.15, 52.80, 55.00],
+    ['GPT-6.1-Sol', 'gpt', 56.00, 61.70, 54.40, 57.60],
+    ['HY4', 'other', 44.40, 56.00, 44.40, 44.40],
+    ['MiMo-V2.6-Pro', 'other', 47.90, 61.10, 48.40, 47.40],
+    ['Qwen3.8-27B', 'other', 50.80, 62.20, 55.40, 46.20],
+    ['Qwen3.8-Max', 'other', 51.40, 62.75, 49.60, 53.20],
+    ['Kimi-K3.1-Pro', 'other', 54.70, 63.20, 55.40, 54.00],
+    ['UR-Think-7B', 'other', 38.20, 52.65, 36.40, 40.00],
+    ['UR-2.0-7B', 'other', 41.00, 54.20, 42.40, 39.60],
+    ['UIClip', 'other', 52.00, 52.00, 49.00, 55.00],
+    ['ArtifactReward-Agentic', 'ours-2', 56.80, 66.45, 59.40, 54.20],
+    ['ArtifactReward-CoT', 'ours', 57.50, 67.20, 60.00, 55.00]
+  ];
+  var METRICS = {
+    acc: { col: 3, def: 'Overall accuracy: the share of individual judgments, over both orders, that pick the human-preferred candidate.' },
+    bo:  { col: 2, def: 'Overall both-order accuracy: the judge must pick the human-preferred candidate in both the A/B and the B/A order.' },
+    gw:  { col: 4, def: 'Both-order accuracy on the 500 general-web (overall-quality) pairs.' },
+    ae:  { col: 5, def: 'Both-order accuracy on the 500 aesthetic pairs. Here GPT-6.1-Sol leads and ArtifactReward-CoT ties for second.' }
+  };
+  var barsEl = document.getElementById('lb-bars');
+  var defEl = document.getElementById('metric-def');
+  var panelEl = document.getElementById('lb-panel');
+
+  function renderBoard(key) {
+    var m = METRICS[key];
+    var rows = MODELS.map(function (r, i) { return { name: r[0], kind: r[1], v: r[m.col], i: i }; });
+    var vals = rows.map(function (r) { return r.v; });
+    var best = Math.max.apply(null, vals);
+    var second = Math.max.apply(null, vals.filter(function (v) { return v < best; }));
+    rows.sort(function (a, b) { return b.v - a.v || a.i - b.i; });
+    barsEl.textContent = '';
+    rows.forEach(function (r) {
+      var li = document.createElement('li');
+      li.className = 'bar-row' + (r.kind === 'ours' ? ' ours' : r.kind === 'ours-2' ? ' ours ours-2' : r.kind === 'gpt' ? ' gpt' : '');
+      var name = document.createElement('span'); name.className = 'bar-name'; name.textContent = r.name;
+      var track = document.createElement('span'); track.className = 'bar-track'; track.setAttribute('aria-hidden', 'true');
+      var fill = document.createElement('span'); fill.className = 'bar-fill'; fill.style.width = r.v + '%';
+      track.appendChild(fill);
+      var val = document.createElement('span');
+      val.className = 'bar-val' + (r.v === best ? ' b' : r.v === second ? ' u' : '');
+      val.textContent = r.v.toFixed(2) + (r.v === best ? ' (best)' : r.v === second ? ' (2nd)' : '');
+      if (r.v === best || r.v === second) {
+        // keep the visible value short; the rank goes to assistive tech only
+        val.textContent = r.v.toFixed(2);
+        var sr = document.createElement('span'); sr.className = 'sr-only'; sr.textContent = r.v === best ? ', best' : ', second best';
+        val.appendChild(sr);
+      }
+      li.appendChild(name); li.appendChild(track); li.appendChild(val);
+      barsEl.appendChild(li);
+    });
+    defEl.textContent = m.def;
+  }
+
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.seg [role="tab"]'));
+  function selectTab(tab, focus) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+    });
+    panelEl.setAttribute('aria-labelledby', tab.id);
+    renderBoard(tab.getAttribute('data-metric'));
+    if (focus) tab.focus();
+  }
+  tabs.forEach(function (tab, i) {
+    tab.addEventListener('click', function () { selectTab(tab, false); });
+    tab.addEventListener('keydown', function (e) {
+      var j = null;
+      if (e.key === 'ArrowRight') j = (i + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') j = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') j = 0;
+      else if (e.key === 'End') j = tabs.length - 1;
+      if (j !== null) { e.preventDefault(); selectTab(tabs[j], true); }
+    });
+  });
+  renderBoard('acc');
+
+  /* ---------- lightbox ---------- */
+  var dlg = document.getElementById('lb');
+  var lbImg = null;  // created on first open, so the closed dialog holds no empty image
+  var lbTitle = document.getElementById('lb-title');
+  var lbCap = document.getElementById('lb-cap');
+  var lastTrigger = null;
+  function openLb(src, title, alt, cap, trigger) {
+    if (!lbImg) {
+      lbImg = document.createElement('img');
+      lbImg.decoding = 'async';
+      lbCap.parentNode.insertBefore(lbImg, lbCap);
+    }
+    lbImg.src = src; lbImg.alt = alt || title || '';
+    lbTitle.textContent = title || 'Figure';
+    lbCap.textContent = cap || '';
+    lastTrigger = trigger || null;
+    if (typeof dlg.showModal === 'function') {
+      dlg.showModal();
+      root.classList.add('lb-open');
+      document.getElementById('lb-close').focus();
+    } else {
+      window.open(src, '_blank', 'noopener');
+    }
+  }
+  dlg.addEventListener('close', function () {
+    root.classList.remove('lb-open');
+    if (lastTrigger) lastTrigger.focus();
+  });
+  document.getElementById('lb-close').addEventListener('click', function () { dlg.close(); });
+  dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+
+  Array.prototype.forEach.call(document.querySelectorAll('.fig'), function (fig) {
+    var img = fig.querySelector('img[data-lb]');
+    var btn = fig.querySelector('.zoom');
+    var cap = fig.querySelector('figcaption');
+    var go = function (trigger) { openLb(img.currentSrc || img.src, img.getAttribute('data-title'), img.alt, cap ? cap.textContent : '', trigger); };
+    if (btn) btn.addEventListener('click', function () { go(btn); });
+    img.addEventListener('click', function () { go(btn); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.figlink'), function (b) {
+    b.addEventListener('click', function () {
+      openLb(b.getAttribute('data-lb-src'), b.getAttribute('data-title'), b.getAttribute('data-alt'), b.getAttribute('data-cap'), b);
+    });
+  });
+
+  /* ---------- copy BibTeX ---------- */
+  var copyBtn = document.getElementById('copy-bib');
+  var copyLabel = copyBtn.querySelector('span');
+  var copyStatus = document.getElementById('copy-status');
+  var bib = document.getElementById('bibtex');
+  var copyTimer = null;
+  function flash(msg) {
+    copyLabel.textContent = msg; copyStatus.textContent = msg;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(function () { copyLabel.textContent = 'Copy'; copyStatus.textContent = ''; }, 2200);
+  }
+  function selectBib() {
+    var range = document.createRange(); range.selectNodeContents(bib);
+    var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  }
+  copyBtn.addEventListener('click', function () {
+    var text = bib.textContent;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { flash('Copied'); }, function () { selectBib(); flash('Selected, press Ctrl+C'); });
+    } else { selectBib(); flash('Selected, press Ctrl+C'); }
+  });
+})();
+</script>
+</body>
+</html>
