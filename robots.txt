@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://artifactreward.github.io/sitemap.xml
